@@ -71,7 +71,8 @@ pub fn apply(app: &AppHandle, s: &DesktopSettings) -> Result<(), String> {
 
     {
         let st = app.state::<AppState>();
-        if let Some(t) = st.tray.lock().unwrap().as_ref() {
+        let guard = st.tray.lock().unwrap();
+        if let Some(t) = guard.as_ref() {
             let _ = t.pin.set_checked(s.panel.pin_top);
             let _ = t.autostart.set_checked(s.general.autostart);
         }
