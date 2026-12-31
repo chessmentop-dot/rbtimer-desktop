@@ -30,8 +30,14 @@ jobs:
       - name: Pack portable build
         shell: pwsh
         run: |
-          Compress-Archive -Path "src-tauri/target/release/RBTimer.exe" `
+          $exe = Get-ChildItem "src-tauri/target/release" -Filter "*.exe" |
+            Where-Object { $_.Name -notmatch 'setup|uninstall' } |
+            Sort-Object Length -Descending |
+            Select-Object -First 1
+          if (-not $exe) { throw "main exe not found" }
+          Compress-Archive -Path $exe.FullName `
             -DestinationPath "src-tauri/target/release/RBTimer-portable-win64.zip" -Force
+          Write-Host "Portable binary: $($exe.Name)"
 
       - name: Upload release assets
         uses: softprops/action-gh-release@v2
