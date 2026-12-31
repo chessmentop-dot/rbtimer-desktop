@@ -1,0 +1,8 @@
+# RBTimer Desktop
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+*.local
+.DS_Store
+Thumbs.db

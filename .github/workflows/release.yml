@@ -1,0 +1,42 @@
+name: Release Windows Build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust (stable MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build Tauri app (NSIS installer)
+        shell: pwsh
+        run: npx --yes @tauri-apps/cli@^2 build
+
+      - name: Pack portable build
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "src-tauri/target/release/RBTimer.exe" `
+            -DestinationPath "src-tauri/target/release/RBTimer-portable-win64.zip" -Force
+
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/RBTimer-portable-win64.zip
+          generate_release_notes: true

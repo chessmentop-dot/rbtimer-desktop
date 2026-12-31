@@ -1,0 +1,305 @@
+//! RBTimer Desktop — Tauri 2 shell around the original RB تایمر web app.
+//!
+//! Architecture:
+//! • MAIN window  = the untouched original app; its engine is the single source
+//!   of truth. The window is hidden-to-tray instead of closed, so the engine
+//!   (worker tick driver) keeps counting in the background.
+//! • MINI window  = floating always-on-top panel; an async client of the engine
+//!   (rb:cmd → rb:res) fed by rb:ev broadcasts.
+//! • Rust shell   = tray, global hotkeys, notifications, autostart, single
+//!   instance, panel customization (desktop.json), heartbeat insurance tick.
+
+mod commands;
+mod settings;
+mod shortcuts;
+mod state;
+mod tray;
+
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use tauri::{Listener, Manager};
+
+use state::AppState;
+
+/* ---------------- window helpers ---------------- */
+
+/// Toggle mini panel visibility (hotkey / tray left-click / tray menu).
+pub fn toggle_mini(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("mini") {
+        match w.is_visible() {
+            Ok(true) => {
+                let _ = w.hide();
+            }
+            _ => focus_panel(app),
+        }
+    }
+}
+
+/// Show + focus the mini panel (second app launch, hotkey "show" path).
+pub fn focus_panel(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("mini") {
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+pub fn show_main(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// Evaluate JS inside the main window (safe from any thread).
+fn eval_main(app: &tauri::AppHandle, js: &str) {
+    let h = app.clone();
+    let owned = js.to_string();
+    let _ = h.run_on_main_thread(move || {
+        if let Some(w) = h.get_webview_window("main") {
+            let _ = w.eval(&owned);
+        }
+    });
+}
+
+/// Entry point for tray-menu actions and global hotkeys.
+pub fn dispatch_action(app: &tauri::AppHandle, action: &str) {
+    match action {
+        "panel" => toggle_mini(app),
+        "main" => show_main(app),
+        other => {
+            let st = app.state::<AppState>();
+            if !st.ready.load(Ordering::Relaxed) {
+                st.pending.lock().unwrap().push(other.to_string());
+                return;
+            }
+            eval_main(app, &format!("window.__RBDesktop && window.__RBDesktop.hotkey('{other}')"));
+        }
+    }
+}
+
+/* ---------------- event wiring ---------------- */
+
+fn setup_listeners(app: &tauri::AppHandle) {
+    let h = app.clone();
+    app.listen_any("rb:ev", move |ev| {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(ev.payload()) else {
+            return;
+        };
+        let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let payload = v.get("payload").cloned().unwrap_or(serde_json::Value::Null);
+        let st = h.state::<AppState>();
+        match name.as_str() {
+            "timer:changed" => {
+                let running = payload.get("status").and_then(|x| x.as_str()) == Some("running");
+                st.running.store(running, Ordering::Relaxed);
+                tray::set_running_icon(&h, running);
+            }
+            "timer:restored" => {
+                let running =
+                    payload.pointer("/focus/status").and_then(|x| x.as_str()) == Some("running");
+                st.running.store(running, Ordering::Relaxed);
+                tray::set_running_icon(&h, running);
+            }
+            "alarm:show" => {
+                st.alarm.store(true, Ordering::Relaxed);
+                let kind = payload.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+                let notify = st.settings.lock().unwrap().general.notify;
+                if notify && kind == "end" {
+                    use tauri_plugin_notification::NotificationExt;
+                    let title = payload
+                        .get("title")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("تایمر تمام شد");
+                    let body = payload.get("body").and_then(|x| x.as_str()).unwrap_or("");
+                    let _ = h
+                        .notification()
+                        .builder()
+                        .title(format!("🔔 {title}"))
+                        .body(body)
+                        .show();
+                }
+            }
+            "alarm:clear" => {
+                st.alarm.store(false, Ordering::Relaxed);
+            }
+            _ => {}
+        }
+    });
+
+    let h2 = app.clone();
+    app.listen_any("rb:ready", move |_ev| {
+        let st = h2.state::<AppState>();
+        st.ready.store(true, Ordering::Relaxed);
+        let pending: Vec<String> = std::mem::take(&mut *st.pending.lock().unwrap());
+        for a in pending {
+            dispatch_action(&h2, &a);
+        }
+    });
+}
+
+/* ---------------- background threads ---------------- */
+
+fn spawn_threads(app: &tauri::AppHandle) {
+    // Heartbeat insurance: while something counts down (or an alarm is active),
+    // nudge the engine every second — keeps alarm precision even if the worker
+    // driver were throttled by the OS. Duplicate ticks are harmless (timestamp math).
+    let h = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(1000));
+        let st = h.state::<AppState>();
+        let busy = st.running.load(Ordering::Relaxed) || st.alarm.load(Ordering::Relaxed);
+        if !busy {
+            continue;
+        }
+        let hh = h.clone();
+        let _ = hh.run_on_main_thread(move || {
+            if let Some(w) = hh.get_webview_window("main") {
+                let _ = w.eval("window.__RBDesktop && window.__RBDesktop.tick()");
+            }
+        });
+    });
+
+    // Debounced geometry saver for the mini panel.
+    let h = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(1200));
+        let st = h.state::<AppState>();
+        if !st.dirty.swap(false, Ordering::Relaxed) {
+            continue;
+        }
+        commands::save_now(&h);
+    });
+}
+
+/// Record mini-panel geometry from window events (main thread context).
+fn record_geo(window: &tauri::Window) {
+    let app = window.app_handle();
+    let st = app.state::<AppState>();
+    let Ok(scale) = window.scale_factor() else { return };
+    let Ok(p) = window.outer_position() else { return };
+    let Ok(sz) = window.outer_size() else { return };
+    let mut h = sz.height as f64 / scale;
+    if st.expanded.load(Ordering::Relaxed) {
+        h -= 200.0; // store the collapsed height so restarts start collapsed
+    }
+    let geo = settings::WinGeo {
+        x: p.x as f64 / scale,
+        y: p.y as f64 / scale,
+        w: sz.width as f64 / scale,
+        h: h.max(commands::min_panel_h()),
+    };
+    st.geo.lock().unwrap().mini = Some(geo);
+    st.set_dirty();
+}
+
+/* ---------------- app bootstrap ---------------- */
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            // second launch → bring the floating panel to front (quick access)
+            focus_panel(app);
+        }))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .manage(AppState::default())
+        .invoke_handler(tauri::generate_handler![
+            commands::get_desktop_settings,
+            commands::set_desktop_settings,
+            commands::panel_op,
+            commands::rb_meta,
+        ])
+        .setup(|app| {
+            let app = app.handle();
+            let dir = app
+                .path()
+                .app_config_dir()
+                .unwrap_or_else(|_| std::env::temp_dir());
+            let s = settings::load(&dir);
+            *app.state::<AppState>().settings.lock().unwrap() = s.clone();
+
+            // main window (declared in tauri.conf.json, visible:false)
+            if !s.general.start_hidden {
+                show_main(app);
+            }
+
+            // mini panel window — always created hidden
+            let (bw, bh) = commands::default_panel_size();
+            let mut wb = tauri::WebviewWindowBuilder::new(
+                app,
+                "mini",
+                tauri::WebviewUrl::App("mini.html".into()),
+            )
+            .title("RB پنل")
+            .inner_size(bw, bh)
+            .min_inner_size(260.0, commands::min_panel_h())
+            .decorations(false)
+            .transparent(true)
+            .resizable(true)
+            .always_on_top(s.panel.pin_top)
+            .skip_taskbar(true)
+            .visible(false)
+            .shadow(true);
+            match s.geometry.mini {
+                Some(g) => {
+                    wb = wb
+                        .position(g.x, g.y)
+                        .inner_size(g.w.max(260.0), g.h.max(commands::min_panel_h()));
+                }
+                None => {
+                    // default: bottom-right corner of the primary monitor
+                    if let Some(main) = app.get_webview_window("main") {
+                        if let Ok(Some(mon)) = main.primary_monitor() {
+                            let scale = mon.scale_factor();
+                            let lx = ((mon.position().x as f64 + mon.size().width as f64) / scale)
+                                - bw
+                                - 12.0;
+                            let ly = ((mon.position().y as f64 + mon.size().height as f64) / scale)
+                                - bh
+                                - 12.0;
+                            wb = wb.position(lx.max(0.0), ly.max(0.0));
+                        }
+                    }
+                }
+            }
+            let mini = wb.build()?;
+            let _ = mini.hide();
+
+            tray::build(app, &s)?;
+
+            if let Err(e) = commands::apply(app, &s) {
+                eprintln!("[rbtimer] apply settings: {e}");
+            }
+
+            setup_listeners(app);
+            spawn_threads(app);
+
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            // both windows live in the tray — closing hides them
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                if window.label() == "mini" {
+                    record_geo(window);
+                }
+            }
+            _ => {}
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building RBTimer Desktop")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                commands::save_now(app);
+            }
+        });
+}
