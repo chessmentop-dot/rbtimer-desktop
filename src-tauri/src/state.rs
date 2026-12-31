@@ -15,10 +15,11 @@ pub struct TrayRefs {
     pub tray: TrayIcon<tauri::Wry>,
 }
 
-/// Latest-known geometry of the mini panel (logical px), collected from window events.
+/// Latest-known geometry of the windows (logical px), collected from window events.
 #[derive(Default)]
 pub struct GeoBuf {
     pub mini: Option<WinGeo>,
+    pub main: Option<WinGeo>,
 }
 
 #[derive(Default)]

@@ -219,13 +219,19 @@ pub fn quit_app(app: &AppHandle) {
     app.exit(0);
 }
 
-/// Flush the latest mini-panel geometry into the settings file.
+/// Flush the latest window geometry into the settings file.
 pub fn save_now(app: &AppHandle) {
     let st = app.state::<AppState>();
-    let geo = st.geo.lock().unwrap().mini;
+    let (mini, main) = {
+        let g = st.geo.lock().unwrap();
+        (g.mini, g.main)
+    };
     let mut s = st.settings.lock().unwrap().clone();
-    if let Some(g) = geo {
+    if let Some(g) = mini {
         s.geometry.mini = Some(g);
+    }
+    if let Some(g) = main {
+        s.geometry.main = Some(g);
     }
     if let Ok(dir) = config_dir(app) {
         let _ = settings::save(&dir, &s);
