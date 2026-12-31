@@ -56,7 +56,7 @@ pub fn show_main(app: &tauri::AppHandle) {
 fn eval_main(app: &tauri::AppHandle, js: &str) {
     let h = app.clone();
     let owned = js.to_string();
-    let _ = h.run_on_main_thread(move || {
+    let _ = h.clone().run_on_main_thread(move || {
         if let Some(w) = h.get_webview_window("main") {
             let _ = w.eval(&owned);
         }
@@ -154,7 +154,7 @@ fn spawn_threads(app: &tauri::AppHandle) {
             continue;
         }
         let hh = h.clone();
-        let _ = hh.run_on_main_thread(move || {
+        let _ = hh.clone().run_on_main_thread(move || {
             if let Some(w) = hh.get_webview_window("main") {
                 let _ = w.eval("window.__RBDesktop && window.__RBDesktop.tick()");
             }

@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State};
-use tauri_plugin_autostart::AutostartExt;
+use tauri_plugin_autostart::ManagerExt;
 
 use crate::settings::{self, DesktopSettings};
 use crate::state::AppState;
