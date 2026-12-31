@@ -23,7 +23,7 @@ pub fn build(app: &AppHandle, s: &DesktopSettings) -> Result<(), Box<dyn std::er
 
     let menu = Menu::with_items(
         app,
-        &[&panel, &run, &restart, &silence, &sep1, &mainw, &sep2, &pin, &auto, &sep3, &quit],
+        &[&panel, &run, &restart, &silence, &sep1, &mainw, &sep2, &pin, &autostart, &sep3, &quit],
     )?;
 
     let tray = TrayIconBuilder::with_id("rbtimer-tray")
