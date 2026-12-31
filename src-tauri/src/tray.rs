@@ -27,7 +27,7 @@ pub fn build(app: &AppHandle, s: &DesktopSettings) -> Result<(), Box<dyn std::er
     )?;
 
     let tray = TrayIconBuilder::with_id("rbtimer-tray")
-        .icon(tauri::include_image!("icons/tray-idle.png"))
+        .icon(tauri::include_image!("../icons/tray-idle.png"))
         .tooltip("RB تایمر")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -65,9 +65,9 @@ pub fn set_running_icon(app: &AppHandle, running: bool) {
     let guard = st.tray.lock().unwrap();
     if let Some(t) = guard.as_ref() {
         let img = if running {
-            tauri::include_image!("icons/tray-run.png")
+            tauri::include_image!("../icons/tray-run.png")
         } else {
-            tauri::include_image!("icons/tray-idle.png")
+            tauri::include_image!("../icons/tray-idle.png")
         };
         let _ = t.tray.set_icon(Some(img));
         let tip = if running { "RB تایمر — در حال اجرا" } else { "RB تایمر" };
