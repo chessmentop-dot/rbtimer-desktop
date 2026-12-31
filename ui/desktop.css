@@ -1,0 +1,32 @@
+/* ═══════════════════════════════════════════════════════════════════
+ * RBTimer Desktop — responsive tuning for desktop window sizes.
+ * Loaded AFTER the app stylesheet; only refines layout, never behavior.
+ * ═══════════════════════════════════════════════════════════════════ */
+
+/* Windowed widths (881–1140px): collapse the sidebar into an icon rail so the
+ * content area keeps comfortable proportions instead of being squeezed. */
+@media (min-width: 881px) and (max-width: 1140px) {
+  .sidebar { width: 64px; padding: 16px 9px; }
+  .sidebar .brand-text,
+  .sidebar .side-foot { display: none; }
+  .sidebar .brand { justify-content: center; padding-bottom: 14px; }
+  .sidebar .nav-item { justify-content: center; gap: 0; padding: 11px 8px; }
+  .sidebar .nav-item > span { display: none; }
+  .topbar { padding: 11px 16px; }
+}
+
+/* Slightly roomier chrome on small windowed widths. */
+@media (min-width: 881px) and (max-width: 1240px) {
+  .view-root { padding: 20px 18px 60px; }
+}
+
+/* Very large monitors: keep readable line lengths. */
+@media (min-width: 1700px) {
+  .view-root { max-width: 1360px; }
+}
+
+/* Short windows: tighten vertical chrome. */
+@media (max-height: 620px) {
+  .view-root { padding-top: 14px; }
+  .page-head { margin-bottom: 12px; }
+}

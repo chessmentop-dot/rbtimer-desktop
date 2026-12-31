@@ -106,23 +106,33 @@ fn setup_listeners(app: &tauri::AppHandle) {
                 st.alarm.store(true, Ordering::Relaxed);
                 let kind = payload.get("kind").and_then(|x| x.as_str()).unwrap_or("");
                 let notify = st.settings.lock().unwrap().general.notify;
-                if notify && kind == "end" {
+                if notify && (kind == "end" || kind == "step") {
                     use tauri_plugin_notification::NotificationExt;
                     let title = payload
                         .get("title")
                         .and_then(|x| x.as_str())
                         .unwrap_or("تایمر تمام شد");
                     let body = payload.get("body").and_then(|x| x.as_str()).unwrap_or("");
+                    let icon = if kind == "end" { "🏁" } else { "🔔" };
                     let _ = h
                         .notification()
                         .builder()
-                        .title(format!("🔔 {title}"))
+                        .title(format!("{icon} {title}"))
                         .body(body)
                         .show();
+                }
+                if kind == "end" || kind == "step" {
+                    position_alarm_window(&h);
+                    if let Some(aw) = h.get_webview_window("alarm") {
+                        let _ = aw.show();
+                    }
                 }
             }
             "alarm:clear" => {
                 st.alarm.store(false, Ordering::Relaxed);
+                if let Some(aw) = h.get_webview_window("alarm") {
+                    let _ = aw.hide();
+                }
             }
             _ => {}
         }
@@ -173,25 +183,71 @@ fn spawn_threads(app: &tauri::AppHandle) {
     });
 }
 
-/// Record mini-panel geometry from window events (main thread context).
+/// Place the alarm popup near the bottom-right; stack it above the mini panel
+/// when that one is visible, so both stay on screen together.
+fn position_alarm_window(app: &tauri::AppHandle) {
+    let Some(aw) = app.get_webview_window("alarm") else { return };
+    let Ok(asz) = aw.outer_size() else { return };
+    let Ok(scale) = aw.scale_factor() else { return };
+    let margin = (14.0 * scale) as i32;
+
+    // monitor bounds: prefer the screen the mini panel lives on, else the
+    // alarm window's monitor, else a sane 1920×1080 fallback
+    let (mx, my, mw, mh) = match app
+        .get_webview_window("mini")
+        .and_then(|m| m.current_monitor().ok().flatten())
+        .or_else(|| aw.current_monitor().ok().flatten())
+    {
+        Some(mon) => (
+            mon.position().x,
+            mon.position().y,
+            mon.size().width as i32,
+            mon.size().height as i32,
+        ),
+        None => (0, 0, 1920, 1080),
+    };
+
+    let mut y = my + mh - asz.height as i32 - margin;
+    if let Some(mini) = app.get_webview_window("mini") {
+        if let Ok(true) = mini.is_visible() {
+            if let Ok(mp) = mini.outer_position() {
+                y = mp.y - asz.height as i32 - 8;
+            }
+        }
+    }
+    let x = mx + mw - asz.width as i32 - margin;
+    let _ = aw.set_position(tauri::PhysicalPosition::new(x.max(mx), y.max(my)));
+}
+
+/// Record mini-panel / main-window geometry from window events (main thread context).
 fn record_geo(window: &tauri::Window) {
     let app = window.app_handle();
     let st = app.state::<AppState>();
     let Ok(scale) = window.scale_factor() else { return };
     let Ok(p) = window.outer_position() else { return };
     let Ok(sz) = window.outer_size() else { return };
+    let label = window.label();
     let mut h = sz.height as f64 / scale;
-    if st.expanded.load(Ordering::Relaxed) {
+    if label == "mini" && st.expanded.load(Ordering::Relaxed) {
         h -= 200.0; // store the collapsed height so restarts start collapsed
     }
     let geo = settings::WinGeo {
         x: p.x as f64 / scale,
         y: p.y as f64 / scale,
         w: sz.width as f64 / scale,
-        h: h.max(commands::min_panel_h()),
+        h: h.max(180.0),
     };
-    st.geo.lock().unwrap().mini = Some(geo);
-    st.set_dirty();
+    match label {
+        "mini" => {
+            st.geo.lock().unwrap().mini = Some(geo);
+            st.set_dirty();
+        }
+        "main" => {
+            st.geo.lock().unwrap().main = Some(geo);
+            st.set_dirty();
+        }
+        _ => {}
+    }
 }
 
 /* ---------------- app bootstrap ---------------- */
@@ -271,6 +327,40 @@ pub fn run() {
             let mini = wb.build()?;
             let _ = mini.hide();
 
+            // alarm popup window — shown by the shell when an alarm fires
+            let _alarm = tauri::WebviewWindowBuilder::new(
+                app,
+                "alarm",
+                tauri::WebviewUrl::App("alarm.html".into()),
+            )
+            .title("RB هشدار")
+            .inner_size(360.0, 168.0)
+            .decorations(false)
+            .transparent(true)
+            .resizable(false)
+            .maximizable(false)
+            .minimizable(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .visible(false)
+            .shadow(true)
+            .build()?;
+
+            // restore the main window geometry from the previous run
+            if let Some(g) = s.geometry.main {
+                if let Some(m) = app.get_webview_window("main") {
+                    let scale = m.scale_factor().unwrap_or(1.0);
+                    let _ = m.set_size(tauri::PhysicalSize::new(
+                        (g.w.max(760.0) * scale) as u32,
+                        (g.h.max(560.0) * scale) as u32,
+                    ));
+                    let _ = m.set_position(tauri::PhysicalPosition::new(
+                        (g.x * scale) as i32,
+                        (g.y * scale) as i32,
+                    ));
+                }
+            }
+
             tray::build(app, &s)?;
 
             if let Err(e) = commands::apply(app, &s) {
@@ -289,7 +379,8 @@ pub fn run() {
                 let _ = window.hide();
             }
             tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
-                if window.label() == "mini" {
+                let label = window.label();
+                if label == "mini" || label == "main" {
                     record_geo(window);
                 }
             }

@@ -110,6 +110,24 @@ pub fn panel_op(app: AppHandle, state: State<'_, AppState>, op: String, arg: Opt
                 ));
             }
         }
+        "set_width" => {
+            let wpx: f64 = arg
+                .as_deref()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(PANEL_BASE_W);
+            let w = wpx.clamp(260.0, 640.0);
+            if let Some(wdw) = app.get_webview_window("mini") {
+                let scale = wdw.scale_factor().unwrap_or(1.0);
+                let h = wdw
+                    .outer_size()
+                    .map(|s| s.height)
+                    .unwrap_or((PANEL_BASE_H * scale) as u32);
+                let _ = wdw.set_size(PhysicalSize::new((w * scale) as u32, h));
+                let mut s = state.settings.lock().unwrap().clone();
+                s.panel.width = w;
+                commit(&app, &state, s)?;
+            }
+        }
         "quit" => quit_app(&app),
         other => return Err(format!("unknown panel_op: {other}")),
     }

@@ -1,6 +1,6 @@
 [package]
 name = "rbtimer-desktop"
-version = "1.0.0"
+version = "1.0.1"
 description = "RB تایمر — مدیریت زمان و تحلیل رفتار، نسخهٔ دسکتاپ"
 authors = ["chessmentop-dot"]
 edition = "2021"

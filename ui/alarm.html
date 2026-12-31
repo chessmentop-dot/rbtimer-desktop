@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="fa" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RB هشدار</title>
+  <link rel="stylesheet" href="./fonts/fonts.css">
+  <style>
+/* ═══ RBTimer Desktop — alarm popup (always-on-top, guaranteed visible) ═══ */
+:root {
+  --font: 'Vazirmatn', Tahoma, 'Segoe UI', sans-serif;
+  --accent: #7c8bff;
+  --accent2: #3fd6f0;
+  --accent-grad: linear-gradient(135deg, var(--accent), var(--accent2));
+  --danger: #f8717f;
+  --radius: 15px;
+  --transition: 160ms cubic-bezier(.4, 0, .2, 1);
+}
+html[data-theme='dark'] {
+  --surface: rgba(18, 24, 40, .98);
+  --surface-2: #182034;
+  --surface-3: #1f2942;
+  --border: rgba(148, 163, 184, .18);
+  --border-strong: rgba(148, 163, 184, .32);
+  --text: #e8ecf6;
+  --text-2: #a6b0c5;
+  color-scheme: dark;
+}
+html[data-theme='light'] {
+  --surface: rgba(255, 255, 255, .98);
+  --surface-2: #f1f4fb;
+  --surface-3: #e7ebf5;
+  --border: rgba(30, 41, 74, .12);
+  --border-strong: rgba(30, 41, 74, .22);
+  --text: #1a2237;
+  --text-2: #556079;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; user-select: none; }
+body { font-family: var(--font); font-size: 13px; color: var(--text); }
+
+#card {
+  position: fixed; inset: 0;
+  display: flex; flex-direction: column;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  border-radius: var(--radius);
+  overflow: hidden;
+  box-shadow: 0 16px 50px rgba(2, 6, 18, .55);
+  animation: pop .22s ease;
+}
+@keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.97); } }
+
+#dragStrip {
+  flex: none; height: 22px;
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+  color: var(--text-2); font-size: 10px; font-weight: 700;
+  cursor: move;
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+}
+#dragStrip .bell { animation: swing 1.2s infinite; transform-origin: top center; }
+@keyframes swing { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(14deg); } 75% { transform: rotate(-14deg); } }
+
+.content { flex: 1; display: flex; flex-direction: column; padding: 10px 14px 12px; gap: 9px; min-height: 0; }
+.row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.a-icon {
+  flex: none; width: 38px; height: 38px; border-radius: 12px;
+  display: grid; place-items: center; font-size: 20px;
+  background: color-mix(in srgb, var(--danger) 18%, var(--surface-2));
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+}
+.a-text { flex: 1; min-width: 0; }
+#aTitle { font-size: 14px; font-weight: 800; color: var(--danger); line-height: 1.4; }
+#aBody { font-size: 11.5px; color: var(--text-2); line-height: 1.6;
+         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.btns { flex: none; display: flex; gap: 7px; flex-wrap: wrap; }
+.ab {
+  flex: 1; min-width: 0;
+  height: 32px; padding: 0 10px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface-2); color: var(--text);
+  font-family: inherit; font-size: 12px; font-weight: 700;
+  cursor: pointer; transition: var(--transition); white-space: nowrap;
+}
+.ab:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+.ab.primary { background: var(--accent-grad); border: none; color: #fff; }
+.ab.danger { background: color-mix(in srgb, var(--danger) 22%, var(--surface-2)); border-color: color-mix(in srgb, var(--danger) 45%, transparent); color: var(--danger); }
+</style>
+</head>
+<body>
+<div id="card">
+  <div id="dragStrip"><span class="bell">🔔</span><span>RB تایمر — هشدار</span></div>
+  <div class="content">
+    <div class="row">
+      <div class="a-icon" id="aIcon">🔔</div>
+      <div class="a-text">
+        <div id="aTitle">—</div>
+        <div id="aBody"></div>
+      </div>
+    </div>
+    <div class="btns">
+      <button class="ab danger" id="aStop">توقف</button>
+      <button class="ab" id="aSnooze">۵ دقیقه دیگر</button>
+      <button class="ab primary" id="aRestart">شروع دوباره</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  const T = window.__TAURI__;
+  if (!T || !T.core || !T.event) return;
+  const invoke = T.core.invoke.bind(T.core);
+  const ev = T.event;
+
+  let reqSeq = 1;
+  const pending = new Map();
+  function rpc(op, args = {}, timeoutMs = 5000) {
+    return new Promise((resolve, reject) => {
+      const reqId = 'a' + reqSeq++;
+      const t = setTimeout(() => { pending.delete(reqId); reject(new Error('timeout')); }, timeoutMs);
+      pending.set(reqId, { resolve, reject, t });
+      try { ev.emit('rb:cmd', { reqId, op, args }); } catch (e) { clearTimeout(t); pending.delete(reqId); reject(e); }
+    });
+  }
+  ev.listen('rb:res', e => {
+    const r = e.payload || {};
+    const p = pending.get(r.reqId);
+    if (!p) return;
+    clearTimeout(p.t);
+    pending.delete(r.reqId);
+    r.ok ? p.resolve(r.data) : p.reject(new Error(r.error || 'خطا'));
+  });
+
+  function fill(p) {
+    document.getElementById('aTitle').textContent = (p && p.title) || 'زمان تمام شد!';
+    document.getElementById('aBody').textContent = (p && p.body) || '';
+    const icon = (p && p.kind === 'end') ? '🏁' : '🔔';
+    document.getElementById('aIcon').textContent = icon;
+  }
+
+  ev.listen('rb:ev', e => {
+    const d = e.payload || {};
+    if (d.name === 'alarm:show') fill(d.payload || {});
+    /* alarm:clear → the Rust shell hides this window */
+  });
+
+  document.getElementById('aStop').onclick = () => rpc('alarm_stop').catch(() => {});
+  document.getElementById('aSnooze').onclick = () => rpc('snooze', { min: 5 }).catch(() => {});
+  document.getElementById('aRestart').onclick = () => {
+    rpc('alarm_stop').catch(() => {});
+    rpc('restart_last').then(() => {}).catch(() => {});
+  };
+
+  /* dragging */
+  document.getElementById('dragStrip').addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    try { T.window.getCurrentWindow().startDragging(); } catch { /* noop */ }
+  });
+
+  /* theme follows the app theme (via the engine bridge) */
+  let appTheme = 'dark';
+  function applyTheme() {
+    const invoke2 = invoke;
+    invoke2('get_desktop_settings').then(ds => {
+      const p = (ds && ds.panel) || {};
+      document.documentElement.dataset.theme = (!p.theme || p.theme === 'auto') ? appTheme : p.theme;
+      document.documentElement.style.setProperty('--accent', p.accent || '#7c8bff');
+    }).catch(() => {});
+  }
+  ev.listen('rb:ev', e => {
+    const d = e.payload || {};
+    if (d.name === 'settings:changed' && d.payload && d.payload.theme) {
+      appTheme = d.payload.theme;
+      applyTheme();
+    }
+  });
+  (async () => {
+    try {
+      const lists = await rpc('get_lists');
+      if (lists && lists.appSettings && lists.appSettings.theme) {
+        appTheme = lists.appSettings.theme;
+      }
+    } catch { /* noop */ }
+    applyTheme();
+  })();
+})();
+</script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 {
   "identifier": "rbtimer-core",
   "description": "Core permissions for the RBTimer Desktop windows (main app + mini panel)",
-  "windows": ["main", "mini"],
+  "windows": ["main", "mini", "alarm"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

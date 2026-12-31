@@ -50,6 +50,36 @@
     return s.ok ? { ok: true, id: r.id } : s;
   }
 
+  /** rebuild the LAST finished session from its real stored config and start it.
+   *  Mode-aware: cycles come back as cycles, standalone as standalone — no guessing. */
+  function restartLast() {
+    let last = null;
+    try {
+      const hist = storage.read('sessions', []) || [];
+      last = hist.length ? hist[hist.length - 1] : null;
+    } catch { last = null; }
+    if (!last || !last.id) return { ok: false, error: 'no_history' };
+    let r;
+    if (last.mode === 'cycle' && last.cy && Array.isArray(last.cy.steps)) {
+      r = engine.createCycle({
+        name: last.name || '',
+        steps: last.cy.steps.map(x => ({ ...x })),
+        repeats: last.cy.repeats,
+        transitionDefault: last.cy.transitionDefault,
+        categoryId: last.categoryId || null,
+      });
+    } else {
+      r = engine.createStandalone({
+        name: last.name || '',
+        ms: last.plannedMs,
+        categoryId: last.categoryId || null,
+      });
+    }
+    if (!r.ok) return r;
+    const s = engine.start(r.id);
+    return s.ok ? { ok: true, id: r.id } : s;
+  }
+
   /** stop the focused timer and immediately start an identical fresh one */
   function restartFocused() {
     const r = engine.reset();
@@ -57,7 +87,9 @@
       const s = engine.start(r.create.id);
       return s.ok ? { ok: true, id: r.create.id } : s;
     }
-    return r.ok ? { ok: true } : r;
+    if (r.ok) return { ok: true };
+    /* nothing active → rebuild from history */
+    return restartLast();
   }
 
   /** shared toggle used by hotkey / tray / panel: pause↔resume↔start, confirm awaiting */
@@ -110,6 +142,8 @@
     set_notes: a => engine.setNotes(a && a.text, a && a.id),
     set_focus: a => engine.setFocus(a && a.id),
     silence: () => alarm.silence(),
+    alarm_stop: () => alarm.stop(),
+    restart_last: () => restartLast(),
     snooze: a => alarm.snooze(Number(a && a.min) || 5),
   };
 

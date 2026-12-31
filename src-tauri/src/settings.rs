@@ -47,7 +47,8 @@ impl Default for Hotkeys {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PanelCfg {
-    pub scale: f64,
+    /// preferred panel width in logical px (height follows user resize)
+    pub width: f64,
     pub opacity: f64,
     pub theme: String,
     pub accent: String,
@@ -61,7 +62,7 @@ pub struct PanelCfg {
 impl Default for PanelCfg {
     fn default() -> Self {
         Self {
-            scale: 1.0,
+            width: 340.0,
             opacity: 1.0,
             theme: "auto".into(),
             accent: "#7c8bff".into(),

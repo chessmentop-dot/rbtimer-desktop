@@ -67,6 +67,10 @@ def main() -> None:
     assert FONT_LINKS in html, "font link block not found (upstream changed?)"
     html = html.replace(FONT_LINKS, '  <link rel="stylesheet" href="./fonts/fonts.css">')
 
+    marker = "</style>"
+    assert marker in html, "closing style tag not found"
+    html = html.replace(marker, marker + '\n  <link rel="stylesheet" href="./desktop.css">', 1)
+
     assert PWA_BLOCK in html, "PWA block not found (upstream changed?)"
     html = html.replace(PWA_BLOCK, "/* [desktop] PWA service worker is not applicable — the Tauri shell handles this */")
 
