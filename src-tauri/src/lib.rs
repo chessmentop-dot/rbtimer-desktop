@@ -24,6 +24,32 @@ use state::AppState;
 
 /* ---------------- window helpers ---------------- */
 
+/// Ensure a window is actually reachable on some connected monitor; if it is
+/// entirely off-screen (e.g. restored minimized "-32000" coordinates or a
+/// disconnected secondary monitor), recenter it so it can never get lost.
+fn heal_position(win: &tauri::WebviewWindow) {
+    let Ok(pos) = win.outer_position() else { return };
+    let Ok(sz) = win.outer_size() else { return };
+    let Ok(monitors) = win.available_monitors() else { return };
+    if monitors.is_empty() {
+        return;
+    }
+    let (w, h) = (sz.width as i32, sz.height as i32);
+    let visible = monitors.iter().any(|m| {
+        let (mx, my) = (m.position().x, m.position().y);
+        let (mw, mh) = (m.size().width as i32, m.size().height as i32);
+        let ix = pos.x.max(mx);
+        let iy = pos.y.max(my);
+        let ix2 = (pos.x + w).min(mx + mw);
+        let iy2 = (pos.y + h).min(my + mh);
+        // require at least 120×120 px of the window on some monitor
+        ix2 - ix >= 120 && iy2 - iy >= 120
+    });
+    if !visible {
+        let _ = win.center();
+    }
+}
+
 /// Toggle mini panel visibility (hotkey / tray left-click / tray menu).
 pub fn toggle_mini(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("mini") {
@@ -39,6 +65,7 @@ pub fn toggle_mini(app: &tauri::AppHandle) {
 /// Show + focus the mini panel (second app launch, hotkey "show" path).
 pub fn focus_panel(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("mini") {
+        heal_position(&w);
         let _ = w.show();
         let _ = w.set_focus();
     }
@@ -46,6 +73,7 @@ pub fn focus_panel(app: &tauri::AppHandle) {
 
 pub fn show_main(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        heal_position(&w);
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
@@ -226,6 +254,12 @@ fn record_geo(window: &tauri::Window) {
     let Ok(scale) = window.scale_factor() else { return };
     let Ok(p) = window.outer_position() else { return };
     let Ok(sz) = window.outer_size() else { return };
+    // never persist minimized/off-screen captures — Windows reports
+    // (-32000, -32000) for minimized windows; saving that would restore
+    // the window off-screen on the next launch
+    if p.x < -16000 || p.y < -16000 || sz.width < 220 || sz.height < 170 {
+        return;
+    }
     let label = window.label();
     let mut h = sz.height as f64 / scale;
     if label == "mini" && st.expanded.load(Ordering::Relaxed) {
@@ -302,7 +336,8 @@ pub fn run() {
             .skip_taskbar(true)
             .visible(false)
             .shadow(true);
-            match s.geometry.mini {
+            let mini_geo = s.geometry.mini.filter(|g| g.x > -16000.0 && g.y > -16000.0);
+            match mini_geo {
                 Some(g) => {
                     wb = wb
                         .position(g.x, g.y)
@@ -346,8 +381,9 @@ pub fn run() {
             .shadow(true)
             .build()?;
 
-            // restore the main window geometry from the previous run
-            if let Some(g) = s.geometry.main {
+            // restore the main window geometry from the previous run — dropping
+            // obviously-invalid captures (minimized windows report -32000)
+            if let Some(g) = s.geometry.main.filter(|g| g.x > -16000.0 && g.y > -16000.0) {
                 if let Some(m) = app.get_webview_window("main") {
                     let scale = m.scale_factor().unwrap_or(1.0);
                     let _ = m.set_size(tauri::PhysicalSize::new(
