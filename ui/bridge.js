@@ -141,10 +141,8 @@
     rename: a => engine.rename(a && a.id, a && a.name),
     set_notes: a => engine.setNotes(a && a.text, a && a.id),
     set_focus: a => engine.setFocus(a && a.id),
-    silence: () => alarm.silence(),
     alarm_stop: () => alarm.stop(),
     restart_last: () => restartLast(),
-    snooze: a => alarm.snooze(Number(a && a.min) || 5),
   };
 
   ev.listen('rb:cmd', e => {
@@ -165,8 +163,6 @@
           case 'start_pause': return toggleRun();
           case 'restart':     return restartFocused();
           case 'reset':       return engine.reset();
-          case 'silence':     return alarm.silence();
-          case 'snooze':      return alarm.snooze(5);
           default:            return { ok: false, error: 'unknown_action' };
         }
       } catch (err) { console.error('[bridge]', err); }

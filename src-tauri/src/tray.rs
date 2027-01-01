@@ -12,7 +12,6 @@ pub fn build(app: &AppHandle, s: &DesktopSettings) -> Result<(), Box<dyn std::er
     let panel = MenuItem::with_id(app, "panel", "نمایش/مخفی‌کردن پنل شناور", true, None::<&str>)?;
     let run = MenuItem::with_id(app, "start_pause", "شروع/توقف تایمر", true, None::<&str>)?;
     let restart = MenuItem::with_id(app, "restart", "شروع مجدد تایمر فعلی", true, None::<&str>)?;
-    let silence = MenuItem::with_id(app, "silence", "قطع صدای هشدار", true, None::<&str>)?;
     let mainw = MenuItem::with_id(app, "main", "بازکردن پنجرهٔ اصلی", true, None::<&str>)?;
     let pin = CheckMenuItem::with_id(app, "pin", "همیشه رو (Always on Top)", true, s.panel.pin_top, None::<&str>)?;
     let autostart = CheckMenuItem::with_id(app, "autostart", "شروع خودکار با ویندوز", true, s.general.autostart, None::<&str>)?;
@@ -23,7 +22,7 @@ pub fn build(app: &AppHandle, s: &DesktopSettings) -> Result<(), Box<dyn std::er
 
     let menu = Menu::with_items(
         app,
-        &[&panel, &run, &restart, &silence, &sep1, &mainw, &sep2, &pin, &autostart, &sep3, &quit],
+        &[&panel, &run, &restart, &sep1, &mainw, &sep2, &pin, &autostart, &sep3, &quit],
     )?;
 
     let tray = TrayIconBuilder::with_id("rbtimer-tray")
@@ -35,7 +34,6 @@ pub fn build(app: &AppHandle, s: &DesktopSettings) -> Result<(), Box<dyn std::er
             "panel" => toggle_mini(app),
             "start_pause" => dispatch_action(app, "start_pause"),
             "restart" => dispatch_action(app, "restart"),
-            "silence" => dispatch_action(app, "silence"),
             "main" => show_main(app),
             "pin" => crate::commands::toggle_pin(app),
             "autostart" => crate::commands::toggle_autostart(app),

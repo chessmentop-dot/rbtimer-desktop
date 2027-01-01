@@ -1974,7 +1974,6 @@ const DEFAULT_SETTINGS = {
     repeats: 2,          // end-of-session alarm, user-editable up to MAX_ALARM_REPEATS
     stepRepeats: 1,      // cycle step-end alarm, user-editable up to MAX_ALARM_REPEATS
     awaitRepeats: 1,     // «در انتظار تأیید» prompt (manual step transition), user-editable up to MAX_ALARM_REPEATS
-    snoozeMin: 5,
     endSound: 'chime',
     stepSound: 'soft',
     // warning before the end is always a counted beep (N minutes → N beeps)
@@ -3362,7 +3361,7 @@ function generateSampleSessions({ now = Date.now(), categories, days = 35 } = {}
 
 /* ══════════ js/core/alarm.js ══════════ */
 /* RBTimer — alarm center: WebAudio-generated sounds, browser notifications,
- * snooze, title-blink. Sounds are synthesized (no audio assets needed).
+ * title-blink. Sounds are synthesized (no audio assets needed).
  * Background-tab honesty: the tick heartbeat (worker + window driver) fires the
  * alarm on time even in hidden tabs; the AudioContext is unlocked on the first
  * user gesture and kept warm (running state), so the sound actually plays.
@@ -3529,9 +3528,6 @@ function playBeeps(count, { volume = 0.8, freq = 1040, dur = 0.13, gap = 0.17 } 
 /* ---------------- alarm center ---------------- */
 function createAlarmCenter({ bus, logger, getSettings, getEngine }) {
   let active = null;           // { kind, title, body, actions }
-  let snoozeAt = 0;            // timestamp-driven snooze (background-tab safe)
-  let snoozeInfo = null;
-  let snoozeTimer = null;      // safety net for environments where ticks stop
   let blinkTimer = null;
   const baseTitle = 'RB تایمر — مدیریت زمان';
 
@@ -3582,55 +3578,16 @@ function createAlarmCenter({ bus, logger, getSettings, getEngine }) {
   function stop() {
     if (!active) return;
     if (masterStop) { masterStop.stop(); masterStop = null; }
-    if (snoozeTimer) { clearTimeout(snoozeTimer); snoozeTimer = null; }
-    snoozeAt = 0;
-    snoozeInfo = null;
     active = null;
     stopBlink();
     logger.log('alarm_stopped', {});
     bus.emit('alarm:clear', {});
   }
 
-  /* قطع فقط صدا — اورلی و وضعیت انتظار سر جایش می‌مانند تا کاربر هر وقت خواست مرحلهٔ بعد را تأیید کند */
-  function silence() {
-    if (!active) return;
-    if (masterStop) { masterStop.stop(); masterStop = null; }
-    logger.log('alarm_silenced', { meta: { kind: active.kind } });
-  }
-
-  function snooze(min) {
-    if (!active) return;
-    const m = Math.max(1, Math.round(min || settings().snoozeMin || 5));
-    logger.log('alarm_snoozed', { deltaMs: m * 60000, meta: { kind: active.kind } });
-    const { kind, title, body, actions, beeps } = active;
-    if (masterStop) { masterStop.stop(); masterStop = null; }
-    bus.emit('alarm:clear', {});
-    active = null;
-    stopBlink();
-    if (snoozeTimer) clearTimeout(snoozeTimer);
-    // timestamp checked in driverTick() every 250ms — setTimeout timers are
-    // throttled to ~1/min in hidden tabs, the tick driver is not
-    snoozeAt = Date.now() + m * 60000;
-    snoozeInfo = { kind, title, body, actions, beeps };
-    snoozeTimer = setTimeout(() => driverTick(), m * 60000 + 100);
-  }
-
   /* Called by the runtime tick drivers (worker + window interval) every 250ms,
-   * regardless of session state. Background-tab-proof: fires due snoozes and
-   * keeps retrying AudioContext.resume() while the tab is hidden. */
+   * regardless of session state. Keeps retrying AudioContext.resume() while
+   * the tab is hidden. */
   function driverTick() {
-    if (snoozeAt && Date.now() >= snoozeAt) {
-      const { kind, title, body, actions, beeps } = snoozeInfo || {};
-      snoozeAt = 0;
-      snoozeInfo = null;
-      if (snoozeTimer) { clearTimeout(snoozeTimer); snoozeTimer = null; }
-      fire(kind, {
-        title, body,
-        sound: settings()[kind === 'end' ? 'endSound' : kind === 'step' ? 'stepSound' : 'warnSound'],
-        beeps: beeps ?? null,
-        overlay: true, actions,
-      });
-    }
     if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
   }
 
@@ -3705,10 +3662,10 @@ function createAlarmCenter({ bus, logger, getSettings, getEngine }) {
     });
   });
 
-  return { fire, stop, silence, snooze, test, testBeeps, driverTick, ensureUnlocked, requestPermission, permission, audioState: () => (ctx ? ctx.state : 'none'), isActive: () => !!active, getActive: () => active,
-    /* busy = an alarm is on screen or a snooze is pending. A suspended-but-idle
+  return { fire, stop, test, testBeeps, driverTick, ensureUnlocked, requestPermission, permission, audioState: () => (ctx ? ctx.state : 'none'), isActive: () => !!active, getActive: () => active,
+    /* busy = an alarm is on screen. A suspended-but-idle
      * AudioContext must NOT keep the tick loop alive (nothing to play). */
-    isBusy: () => !!active || !!snoozeAt };
+    isBusy: () => !!active };
 }
 
 /* ══════════ js/state.js ══════════ */
@@ -4579,7 +4536,7 @@ const alarm = createAlarmCenter({
  *  • one driver at a time: the window interval only while the tab is visible,
  *    the dedicated worker only while hidden (visible + hidden never double-tick)
  *  • adaptive pace: 250ms only while something is actually counting down
- *    (or an alarm/snooze needs attention); otherwise the loop is STOPPED
+ *    (or an alarm needs attention); otherwise the loop is STOPPED
  *    completely — an idle app costs ~0% CPU. Any state change calls pace().
  *  • no periodic storage writes: persist() already runs on every state change;
  *    the pagehide/beforeunload handlers cover the rest. */
@@ -4597,7 +4554,7 @@ let winTimer = null;
 function tickOnce() {
   window.__RB.tickCount++;
   engine.tick();
-  alarm.driverTick?.();        // snooze deadlines + audio resume retries
+  alarm.driverTick?.();        // audio resume retries while hidden
 }
 
 /** (Re)start or stop the tick loop according to current state. Called after
@@ -4870,8 +4827,6 @@ const Shell = {
       actions.forEach(a => actionBtns.push(btn(a.label, { kind: 'primary', icon: a.icon, onclick: () => { a.onClick?.(); this.clearAlarmOverlay(); } })));
     } else if (kind === 'step') {
       actionBtns.push(btn('شروع مرحله بعد', { kind: 'primary', icon: 'next', onclick: confirmNextFromAlarm }));
-      // silence only the sound — keep the prompt open so the user can confirm later without advancing
-      actionBtns.push(btn('قطع صدا', { kind: 'soft', icon: 'volume', onclick: () => alarm.silence() }));
     }
     const ov = el('div', { class: 'alarm-overlay', id: 'alarm-overlay' },
       el('div', { class: 'alarm-card' },
@@ -4880,7 +4835,6 @@ const Shell = {
         body ? el('p', { class: 'alarm-body', text: body }) : null,
         el('div', { class: 'alarm-actions' },
           actionBtns,
-          btn('۵ دقیقه دیگر', { kind: 'ghost', icon: 'clock', onclick: () => alarm.snooze(5) }),
           btn('قطع آلارم', { kind: 'soft', icon: 'x', onclick: () => alarm.stop() }),
         ),
       ));
@@ -7417,12 +7371,7 @@ function renderSettingsView(root) {
     card.append(row('تکرار صدای «در انتظار تأیید»', numberBox(A().awaitRepeats ?? 1, 1, MAX_ALARM_REPEATS,
       v => saveSettings({ alarm: { ...A(), awaitRepeats: v } }), 'بار')));
     card.append(el('div', { class: 'note-box' }, icon('alarm', 15),
-      el('span', { text: 'تعداد پخش هر آلارم را دلخواه وارد کنید (از ۱ تا ۱۰۰٬۰۰۰ بار). پخش به‌صورت پیوسته و تدریجی زمان‌بندی می‌شود — حافظه را اشباع نمی‌کند و با «قطع آلارم» یا Snooze هر لحظه متوقف می‌شود. صدای «در انتظار تأیید» هنگام انتقال دستی بین مراحل چرخه پخش می‌شود و همان صدای پایان مرحله را به کار می‌برد، مگر آنکه چرخه صدای اختصاصی داشته باشد.' })));
-    card.append(row('توالی Snooze', segmented({
-      options: [1, 5, 10, 15].map(n => ({ value: n, label: faNum(n) + ' دقیقه' })),
-      value: A().snoozeMin ?? 5,
-      onChange: v => saveSettings({ alarm: { ...A(), snoozeMin: v } }),
-    })));
+      el('span', { text: 'تعداد پخش هر آلارم را دلخواه وارد کنید (از ۱ تا ۱۰۰٬۰۰۰ بار). پخش به‌صورت پیوسته و تدریجی زمان‌بندی می‌شود — حافظه را اشباع نمی‌کند و با «قطع آلارم» یا «شروع مرحله بعد» هر لحظه متوقف می‌شود. صدای «در انتظار تأیید» هنگام انتقال دستی بین مراحل چرخه پخش می‌شود و همان صدای پایان مرحله را به کار می‌برد، مگر آنکه چرخه صدای اختصاصی داشته باشد.' })));
 
     /* warning thresholds */
     const warnBox = el('div', { class: 'qa-chips' });

@@ -44,6 +44,11 @@ impl Default for Hotkeys {
     }
 }
 
+/// Default set (and display order) of the mini-panel timer buttons.
+/// Must stay in sync with DEFAULT_BTNS in ui/mini.html.
+pub const DEFAULT_BUTTONS: &[&str] =
+    &["pause", "stop", "skip", "confirm", "p1", "p5", "m1", "quick"];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PanelCfg {
@@ -57,6 +62,8 @@ pub struct PanelCfg {
     pub show_sessions: bool,
     pub show_presets: bool,
     pub compact: bool,
+    /// ids of the timer buttons shown in the panel (user-picked in the drawer)
+    pub buttons: Vec<String>,
 }
 
 impl Default for PanelCfg {
@@ -71,6 +78,7 @@ impl Default for PanelCfg {
             show_sessions: true,
             show_presets: true,
             compact: false,
+            buttons: DEFAULT_BUTTONS.iter().map(|s| s.to_string()).collect(),
         }
     }
 }

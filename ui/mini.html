@@ -153,6 +153,7 @@ header {
 }
 .cbtn.danger { color: var(--danger); }
 .cbtn:disabled { opacity: .4; cursor: not-allowed; transform: none; }
+.controls:empty { display: none; }
 
 /* ---------- chips rows ---------- */
 .chips {
@@ -400,6 +401,10 @@ body.hide-presets #presetRow { display: none; }
       <button class="mini-toggle" data-setting="show_sessions"><span>نوار تایمرهای فعال</span><span class="tgl"></span></button>
       <button class="mini-toggle" data-setting="show_presets"><span>نوار شروع سریع</span><span class="tgl"></span></button>
       <button class="mini-toggle" data-setting="compact"><span>حالت فشرده</span><span class="tgl"></span></button>
+      <div class="d-row" style="margin-top:7px">
+        <span class="d-title" style="margin:0;width:58px">دکمه‌ها</span>
+        <div class="d-row" id="btnCfgRow" style="flex:1" title="انتخاب دکمه‌های ردیف تایمر"></div>
+      </div>
     </div>
 
     <div class="d-sec">
@@ -418,9 +423,9 @@ body.hide-presets #presetRow { display: none; }
     <div id="alarmTitle"></div>
     <div id="alarmBody"></div>
     <div id="alarmBtns">
+      <button class="cbtn primary" id="nextBtn" title="رفتن به مرحلهٔ بعد و قطع هشدار">مرحلهٔ بعد</button>
       <button class="cbtn danger" id="stopBtn">توقف آلارم</button>
-      <button class="cbtn" id="snoozeBtn">۵ دقیقه دیگر</button>
-      <button class="cbtn primary" id="restartBtn">شروع دوباره</button>
+      <button class="cbtn" id="restartBtn">شروع دوباره</button>
     </div>
   </div>
 
@@ -476,6 +481,18 @@ body.hide-presets #presetRow { display: none; }
     work: 'کار', study: 'مطالعه', focus: 'تمرکز', break: 'استراحت', exercise: 'ورزش', other: 'سایر',
   };
 
+  /* ---------- configurable timer buttons (sync with DEFAULT_BUTTONS in settings.rs) ---------- */
+  const DEFAULT_BTNS = ['pause', 'stop', 'skip', 'confirm', 'p1', 'p5', 'm1', 'quick'];
+  const BTN_CFG = [
+    ['quick', 'شروع سریع'], ['pause', 'توقف/ادامه'], ['stop', 'پایان'],
+    ['skip', 'رد کردن مرحله'], ['confirm', 'تأیید بعد'],
+    ['p1', '+۱'], ['p5', '+۵'], ['m1', '−۱'],
+  ];
+  function btnOn(id) {
+    const list = DS && DS.panel && DS.panel.buttons;
+    return !Array.isArray(list) || list.includes(id);
+  }
+
   /* ---------- RPC to the engine (main window bridge) ---------- */
   let reqSeq = 1;
   const pending = new Map();
@@ -528,6 +545,7 @@ body.hide-presets #presetRow { display: none; }
       b.querySelector('.tgl').classList.toggle('on', on);
     });
     if (accentRowBuilt) buildAccentRow();
+    buildBtnCfg();
   }
 
   function saveSettings(patch) {
@@ -587,26 +605,27 @@ body.hide-presets #presetRow { display: none; }
       return b;
     };
     if (!status) {
-      mk(ICON.play + 'شروع سریع', 'primary', () => quickStartFirstPreset(), 'شروع اولین پریست');
+      if (btnOn('quick')) mk(ICON.play + 'شروع سریع', 'primary', () => quickStartFirstPreset(), 'شروع اولین پریست');
       return;
     }
     if (status === 'running') {
-      mk(ICON.pause, '', () => act('pause'), 'توقف موقت');
-      mk(ICON.stop, 'danger', () => act('stop'), 'پایان تایمر');
-      if (f.mode === 'cycle') mk(ICON.skip, '', () => act('skip_step'), 'رد کردن مرحله');
-      mk('+۱', '', () => act('add_time', { ms: 60000 }), 'یک دقیقه اضافه');
-      mk('+۵', '', () => act('add_time', { ms: 300000 }), 'پنج دقیقه اضافه');
-      mk('+۱۵', '', () => act('add_time', { ms: 900000 }), 'پانزده دقیقه اضافه');
+      if (btnOn('pause')) mk(ICON.pause, '', () => act('pause'), 'توقف موقت');
+      if (btnOn('stop')) mk(ICON.stop, 'danger', () => act('stop'), 'پایان تایمر');
+      if (f.mode === 'cycle' && btnOn('skip')) mk(ICON.skip, '', () => act('skip_step'), 'رد کردن مرحله');
+      if (btnOn('p1')) mk('+۱', '', () => act('add_time', { ms: 60000 }), 'یک دقیقه اضافه');
+      if (btnOn('p5')) mk('+۵', '', () => act('add_time', { ms: 300000 }), 'پنج دقیقه اضافه');
+      if (btnOn('m1')) mk('−۱', '', () => act('reduce_time', { ms: 60000 }), 'یک دقیقه کم کن');
     } else if (status === 'paused') {
-      mk(ICON.play, 'primary', () => act('resume'), 'ادامه');
-      mk(ICON.stop, 'danger', () => act('stop'), 'پایان تایمر');
-      mk('+۵', '', () => act('add_time', { ms: 300000 }), 'پنج دقیقه اضافه');
+      if (btnOn('pause')) mk(ICON.play, 'primary', () => act('resume'), 'ادامه');
+      if (btnOn('stop')) mk(ICON.stop, 'danger', () => act('stop'), 'پایان تایمر');
+      if (btnOn('p5')) mk('+۵', '', () => act('add_time', { ms: 300000 }), 'پنج دقیقه اضافه');
+      if (btnOn('m1')) mk('−۱', '', () => act('reduce_time', { ms: 60000 }), 'یک دقیقه کم کن');
     } else if (status === 'created') {
-      mk(ICON.play, 'primary', () => act('start'), 'شروع');
-      mk(ICON.close, 'danger', () => act('stop'), 'حذف');
+      if (btnOn('pause')) mk(ICON.play, 'primary', () => act('start'), 'شروع');
+      if (btnOn('stop')) mk(ICON.close, 'danger', () => act('stop'), 'حذف');
     } else if (status === 'awaiting') {
-      mk(ICON.check, 'primary', () => act('confirm_next'), 'تأیید مرحلهٔ بعد');
-      mk(ICON.stop, 'danger', () => act('stop'), 'پایان چرخه');
+      if (btnOn('confirm')) mk(ICON.check, 'primary', () => act('confirm_next'), 'تأیید مرحلهٔ بعد');
+      if (btnOn('stop')) mk(ICON.stop, 'danger', () => act('stop'), 'پایان چرخه');
     }
     if (f && f.locked) mk(ICON.lock, '', () => act('unlock'), 'بازکردن قفل ویرایش');
   }
@@ -684,6 +703,12 @@ body.hide-presets #presetRow { display: none; }
   function showBanner(p) {
     $('alarmTitle').textContent = p.title || 'زمان تمام شد!';
     $('alarmBody').textContent = p.body || '';
+    /* «مرحلهٔ بعد» فقط وقتی معنا دارد که چرخه در انتظار تأیید باشد */
+    $('nextBtn').style.display = 'none';
+    rpc('get_snapshot').then(s => {
+      const f = s && s.focus;
+      if (f && f.status === 'awaiting') $('nextBtn').style.display = '';
+    }).catch(() => {});
     $('alarmBanner').classList.add('show');
   }
   function hideBanner() { $('alarmBanner').classList.remove('show'); }
@@ -700,6 +725,23 @@ body.hide-presets #presetRow { display: none; }
       b.className = 'sw' + (((DS.panel && DS.panel.accent) || '') === c ? ' on' : '');
       b.style.background = c;
       b.onclick = () => saveSettings({ panel: { accent: c } });
+      row.appendChild(b);
+    });
+  }
+
+  function buildBtnCfg() {
+    const row = $('btnCfgRow');
+    row.innerHTML = '';
+    BTN_CFG.forEach(([id, label]) => {
+      const b = document.createElement('button');
+      b.className = 'chip' + (btnOn(id) ? ' active' : '');
+      b.textContent = label;
+      b.title = 'نمایش/حذف «' + label + '» از دکمه‌های تایمر';
+      b.onclick = () => {
+        const cur = Array.isArray(DS.panel.buttons) ? DS.panel.buttons.slice() : DEFAULT_BTNS.slice();
+        const next = btnOn(id) ? cur.filter(x => x !== id) : cur.concat(id);
+        saveSettings({ panel: { buttons: next } });
+      };
       row.appendChild(b);
     });
   }
@@ -756,7 +798,9 @@ body.hide-presets #presetRow { display: none; }
   $('expandBtn').onclick = () => (expanded ? collapse() : expand());
 
   $('stopBtn').onclick = () => { safe(rpc('alarm_stop'), null); hideBanner(); };
-  $('snoozeBtn').onclick = () => { safe(rpc('snooze', { min: 5 }), null); hideBanner(); };
+  $('nextBtn').onclick = () => {
+    rpc('confirm_next').then(() => rpc('alarm_stop').catch(() => {})).catch(() => {});
+  };
   $('restartBtn').onclick = () => {
     safe(rpc('restart_last'), null).then(() => {
       hideBanner();

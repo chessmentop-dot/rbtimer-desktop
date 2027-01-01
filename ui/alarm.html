@@ -102,9 +102,9 @@ body { font-family: var(--font); font-size: 13px; color: var(--text); }
       </div>
     </div>
     <div class="btns">
+      <button class="ab primary" id="aNext" title="رفتن به مرحلهٔ بعد و قطع هشدار">مرحلهٔ بعد</button>
       <button class="ab danger" id="aStop">توقف</button>
-      <button class="ab" id="aSnooze">۵ دقیقه دیگر</button>
-      <button class="ab primary" id="aRestart">شروع دوباره</button>
+      <button class="ab" id="aRestart">شروع دوباره</button>
     </div>
   </div>
 </div>
@@ -141,6 +141,12 @@ body { font-family: var(--font); font-size: 13px; color: var(--text); }
     document.getElementById('aBody').textContent = (p && p.body) || '';
     const icon = (p && p.kind === 'end') ? '🏁' : '🔔';
     document.getElementById('aIcon').textContent = icon;
+    /* «مرحلهٔ بعد» فقط وقتی معنا دارد که چرخه در انتظار تأیید باشد */
+    const nextBtn = document.getElementById('aNext');
+    rpc('get_snapshot').then(s => {
+      const f = s && s.focus;
+      nextBtn.style.display = (f && f.status === 'awaiting') ? '' : 'none';
+    }).catch(() => { nextBtn.style.display = 'none'; });
   }
 
   ev.listen('rb:ev', e => {
@@ -150,7 +156,9 @@ body { font-family: var(--font); font-size: 13px; color: var(--text); }
   });
 
   document.getElementById('aStop').onclick = () => rpc('alarm_stop').catch(() => {});
-  document.getElementById('aSnooze').onclick = () => rpc('snooze', { min: 5 }).catch(() => {});
+  document.getElementById('aNext').onclick = () => {
+    rpc('confirm_next').then(() => rpc('alarm_stop').catch(() => {})).catch(() => {});
+  };
   document.getElementById('aRestart').onclick = () => {
     rpc('alarm_stop').catch(() => {});
     rpc('restart_last').then(() => {}).catch(() => {});
